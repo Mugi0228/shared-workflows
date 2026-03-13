@@ -1,0 +1,99 @@
+name: ドキュメント整合性チェック
+
+on:
+  workflow_call:
+    inputs:
+      required_docs:
+        description: "必須ドキュメント一覧（カンマ区切り）"
+        required: true
+        type: string
+      api_dir:
+        description: "APIルートのディレクトリ（例: app/api）"
+        required: false
+        type: string
+        default: ""
+      api_doc:
+        description: "APIドキュメントのパス（例: docs/api.md）"
+        required: false
+        type: string
+        default: ""
+      db_doc:
+        description: "DB設計書のパス（例: docs/db-schema.md）"
+        required: false
+        type: string
+        default: ""
+      tables:
+        description: "チェック対象テーブル一覧（カンマ区切り）"
+        required: false
+        type: string
+        default: ""
+
+jobs:
+  docs-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: ドキュメント整合性チェック
+        run: |
+          set -e
+          ERRORS=0
+
+          echo "=== ドキュメント整合性チェック ==="
+
+          # 1. 必須ドキュメントの存在チェック
+          echo ""
+          echo "--- 必須ドキュメント ---"
+          IFS=',' read -ra DOCS <<< "${{ inputs.required_docs }}"
+          for doc in "${DOCS[@]}"; do
+            doc=$(echo "$doc" | xargs)
+            if [ -f "$doc" ]; then
+              echo "  ✓ $doc"
+            else
+              echo "  ✗ $doc が見つかりません"
+              ERRORS=$((ERRORS + 1))
+            fi
+          done
+
+          # 2. APIルートがドキュメントに記載されているかチェック
+          API_DIR="${{ inputs.api_dir }}"
+          API_DOC="${{ inputs.api_doc }}"
+          if [ -n "$API_DIR" ] && [ -n "$API_DOC" ]; then
+            echo ""
+            echo "--- APIルート網羅性 ---"
+            for route_file in $(find "$API_DIR" -name "route.ts" -o -name "route.js" | sort); do
+              endpoint=$(echo "$route_file" | sed "s|${API_DIR%/}||" | sed 's|/route\.\(ts\|js\)||')
+              if grep -q "$endpoint" "$API_DOC" 2>/dev/null; then
+                echo "  ✓ $endpoint"
+              else
+                echo "  ✗ $endpoint が${API_DOC}に未記載"
+                ERRORS=$((ERRORS + 1))
+              fi
+            done
+          fi
+
+          # 3. DBテーブルがドキュメントに記載されているかチェック
+          DB_DOC="${{ inputs.db_doc }}"
+          TABLES="${{ inputs.tables }}"
+          if [ -n "$DB_DOC" ] && [ -n "$TABLES" ]; then
+            echo ""
+            echo "--- DBテーブル網羅性 ---"
+            IFS=',' read -ra TABLE_LIST <<< "$TABLES"
+            for table in "${TABLE_LIST[@]}"; do
+              table=$(echo "$table" | xargs)
+              if grep -q "$table" "$DB_DOC" 2>/dev/null; then
+                echo "  ✓ $table"
+              else
+                echo "  ✗ $table が${DB_DOC}に未記載"
+                ERRORS=$((ERRORS + 1))
+              fi
+            done
+          fi
+
+          echo ""
+          if [ $ERRORS -gt 0 ]; then
+            echo "✗ $ERRORS 件の問題が見つかりました。ドキュメントを更新してください。"
+            exit 1
+          else
+            echo "✓ ドキュメント整合性チェック完了（問題なし）"
+          fi
