@@ -62,7 +62,9 @@ jobs:
             echo ""
             echo "--- APIルート網羅性 ---"
             for route_file in $(find "$API_DIR" -name "route.ts" -o -name "route.js" | sort); do
-              endpoint=$(echo "$route_file" | sed "s|${API_DIR%/}||" | sed 's|/route\.\(ts\|js\)||')
+              # app/api/generate-pr/route.ts → /api/generate-pr
+              # 先頭ディレクトリ（app等）を除去し、route.ts|js を除去
+              endpoint=$(echo "$route_file" | sed 's|^[^/]*||' | sed 's|/route\.ts$||' | sed 's|/route\.js$||')
               if grep -q "$endpoint" "$API_DOC" 2>/dev/null; then
                 echo "  ✓ $endpoint"
               else
