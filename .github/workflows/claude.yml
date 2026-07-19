@@ -10,9 +10,31 @@ on:
         required: false
         type: string
         default: ''
+      auto_open_pr:
+        description: >-
+          true のとき、Claude が自動生成したブランチ（steps.claude.outputs.branch_name）に対して
+          Draft PR を自動オープンする（人間レビュー必須・自動マージはしない）。
+          有効化には secret AUTO_PR_OPEN_TOKEN（PAT）が必須。未設定なら安全に no-op する。
+          既定 false（後方互換：従来どおり "Create PR リンク" 提示に留まる）。
+        required: false
+        type: boolean
+        default: false
+      pr_base:
+        description: >-
+          auto_open_pr=true のとき Draft PR のベースブランチ。
+          空文字（既定）ならリポジトリの既定ブランチを使う。
+        required: false
+        type: string
+        default: ''
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN:
         required: true
+      AUTO_PR_OPEN_TOKEN:
+        description: >-
+          Draft PR 自動オープン用の PAT（contents + pull_requests write）。
+          GITHUB_TOKEN で作成した PR は CI/ガード（pull_request イベント）を発火できない GitHub 既知仕様のため、
+          発火可能な PAT でオープンする。未設定なら auto_open_pr=true でも安全に no-op。
+        required: false
 
 jobs:
   claude:
@@ -42,3 +64,53 @@ jobs:
           path_to_claude_code_executable: /home/runner/.local/bin/claude
           # ラベル起動（例: claude-auto）。空なら @claude メンションのみで発火（従来動作）。
           label_trigger: ${{ inputs.label_trigger }}
+
+      # Claude が作成した claude/ ブランチに対して Draft PR を自動オープンする。
+      #   - 目的: 「Create PR リンク提示で止まる」を解消し、Draft PR まで自動化する。
+      #   - 自動マージはしない（Draft・人間レビュー必須）。危険パスガードと必須CIはこの PR 上で走る。
+      #   - CI/ガードを確実に発火させるため PAT で作成する（GITHUB_TOKEN 起因の PR は新規 run を作らない既知仕様）。
+      #   - PAT 未設定・ブランチ未作成・既存 PR ありのいずれかなら安全に no-op（冪等）。
+      - name: Open Draft PR for Claude branch
+        if: ${{ inputs.auto_open_pr && steps.claude.outputs.branch_name != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.AUTO_PR_OPEN_TOKEN }}
+          REPO: ${{ github.repository }}
+          HEAD_BRANCH: ${{ steps.claude.outputs.branch_name }}
+          PR_BASE_INPUT: ${{ inputs.pr_base }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::warning::AUTO_PR_OPEN_TOKEN 未設定のため Draft PR 自動オープンをスキップします（PAT を設定すると有効化。GITHUB_TOKEN では作成 PR の CI/ガードが発火しないため PAT 必須）。"
+            exit 0
+          fi
+
+          BASE="${PR_BASE_INPUT:-}"
+          if [ -z "${BASE}" ]; then BASE="${DEFAULT_BRANCH}"; fi
+
+          # 冪等: 既に同 head の open PR があれば何もしない
+          EXISTING=$(gh pr list --repo "${REPO}" --head "${HEAD_BRANCH}" --state open --json number --jq 'length')
+          if [ "${EXISTING}" != "0" ]; then
+            echo "既に open PR が存在するためスキップ（head=${HEAD_BRANCH}）。"
+            exit 0
+          fi
+
+          # タイトル/本文: 元 Issue があれば流用
+          TITLE="Claude 自動実装: ${HEAD_BRANCH}"
+          BODY_REF=""
+          if [ -n "${ISSUE_NUMBER:-}" ]; then
+            IT=$(gh issue view "${ISSUE_NUMBER}" --repo "${REPO}" --json title --jq '.title' 2>/dev/null || true)
+            if [ -n "${IT}" ]; then TITLE="${IT}"; fi
+            BODY_REF="関連 Issue: #${ISSUE_NUMBER}"$'\n\n'
+          fi
+
+          BODY="${BODY_REF}このPRは Claude が \`claude-auto\` 起動で自動実装し、Draft として自動オープンしたものです。
+
+          - 自動マージはされません（マージ権は人間）。
+          - 危険パスガード（claude-auto-guard）と必須CIがこの PR で実行されます。マージ前に必ず人間がレビューしてください。"
+
+          gh pr create --repo "${REPO}" --draft --base "${BASE}" --head "${HEAD_BRANCH}" \
+            --title "${TITLE}" --body "${BODY}"
+          echo "Draft PR を作成しました（head=${HEAD_BRANCH}, base=${BASE}）。"
