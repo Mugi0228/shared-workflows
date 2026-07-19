@@ -2,6 +2,14 @@ name: Claude Code (Reusable)
 
 on:
   workflow_call:
+    inputs:
+      label_trigger:
+        description: >-
+          Issue に付与されると Claude を tag/automation モードで起動させるラベル名（例: "claude-auto"）。
+          空文字（既定）のときは従来どおり @claude メンションのみで起動する（後方互換）。
+        required: false
+        type: string
+        default: ''
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN:
         required: true
@@ -32,3 +40,5 @@ jobs:
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           path_to_claude_code_executable: /home/runner/.local/bin/claude
+          # ラベル起動（例: claude-auto）。空なら @claude メンションのみで発火（従来動作）。
+          label_trigger: ${{ inputs.label_trigger }}
