@@ -27,10 +27,18 @@ on:
         required: false
         type: string
         default: ""
+      runs_on:
+        description: |
+          実行ランナーを JSON 文字列で指定する。未指定なら GitHub-hosted（従来どおり）。
+          self-hosted に載せる場合は '["self-hosted","linux","x64","heavy"]' のように渡す。
+        required: false
+        type: string
+        default: '"ubuntu-latest"'
 
 jobs:
   docs-check:
-    runs-on: ubuntu-latest
+    # 呼び出し側がランナーを選べるようにする（Actions 無料枠切れ時に self-hosted へ退避できる）。
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
     steps:
       - uses: actions/checkout@v4
 
